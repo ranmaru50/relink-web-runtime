@@ -43,6 +43,7 @@ function setup(time = fixedT, opt: Partial<ConstructorParameters<typeof Resolver
     resolve: (v: Vector) => { response = wire(v); },
     raw: (v: string) => { response = v; },
     authority: (...v: Vector[]) => { current = authority(...v); },
+    rawAuthority: (v: string) => { current = v; },
     time: (v: number) => { t = v; },
     status: (v: number) => { status = v; },
     authorityStatus: (v: number) => { authorityStatus = v; },
@@ -161,6 +162,44 @@ describe("Resolver L2 explicit verification (pinned Resolver Appendix A.5)", () 
     expect(await s.verifier.verify(req)).toMatchObject({ verdict: "UNVERIFIED", phase: 5 });
   });
 
+  it.each([
+    ["invalid transition", wire(fixtures.R4C) + "," + wire(fixtures.R4B)],
+    ["invalid envelope", wire({ ...fixtures.R4B, signature: "!" })],
+    ["duplicate member in a Record", wire(fixtures.R4B).replace(/^\{/, '{"payload":null,')],
+  ])("retains a verified authority prefix, without accepting the %s suffix", async (_label, suffix) => {
+    const s = setup();
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "VERIFIED" });
+    s.rawAuthority('{"records":[' + extended.map(wire).join(",") + "," + suffix + "]}");
+    s.resolve(fixtures.S8);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "UNVERIFIED", phase: 5 });
+    s.authority(...chain);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "STALE", phase: 7 });
+    // The invalid Record was not retained, and a complete response still verifies the revocation.
+    s.authority(...extended);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "REVOKED", phase: 9 });
+  });
+
+  it("does not retain a partial authority history before the independently pinned checkpoint", async () => {
+    const s = setup(fixedT, {
+      trustAnchorBindings: [{ ...binding, minimumRecord: { generation: 5, payloadSha256: hash(fixtures.R4R.payload) } }],
+    });
+    s.authority(...chain, fixtures.R4F, { ...fixtures.R4R, signature: "!" });
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "UNVERIFIED", phase: 5 });
+    s.authority(...extended);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "VERIFIED" });
+  });
+
+  it.each([
+    authority(...extended).slice(0, -1),
+    authority(...extended).replace(/^\{/, '{"records":[],'),
+  ])("does not retain any records when authority framing is incomplete or ambiguous", async raw => {
+    const s = setup();
+    s.rawAuthority(raw);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "UNVERIFIED", phase: 5 });
+    s.authority(...chain);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "VERIFIED" });
+  });
+
   it("serializes per-Anchor evaluations, rejecting rollback and same-generation equivocation", async () => {
     const s = setup();
     const v = signed({ generation: 42 });
@@ -249,6 +288,8 @@ describe("Resolver L2 explicit verification (pinned Resolver Appendix A.5)", () 
     s.authority(...chain, fixtures.R4A, signVector(fixtures.R4R, { keys }));
     expect(await s.verifier.verify(req)).toMatchObject({ verdict: "UNVERIFIED", phase: 5 });
     s.authority(...chain);
+    expect(await s.verifier.verify(req)).toMatchObject({ verdict: "STALE", phase: 7 });
+    s.authority(...chain, fixtures.R4A);
     expect(await s.verifier.verify(req)).toMatchObject({ verdict: "VERIFIED" });
   });
 

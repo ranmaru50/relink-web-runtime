@@ -134,48 +134,55 @@ async function checkTransfer(previous: RecordData, next: RecordData, key: Key): 
     !await verifySignature(proof, key.publicKey)) throw new Error("unverified transfer trail");
 }
 
-export async function walk(signed: SignedPayload[], binding: ResolverL2TrustAnchorBinding, signal?: AbortSignal) {
+export async function walk(signed: Iterable<SignedPayload>, binding: ResolverL2TrustAnchorBinding, signal?: AbortSignal) {
   const records: RecordData[] = [];
   const hashes: string[] = [];
   const epochs = new Set<string>();
-  if (binding.initialAlgorithm !== "ed25519") throw new UnknownAuthority("unsupported binding algorithm");
-  await verifyKey({ algorithm: binding.initialAlgorithm, keyId: binding.initialKeyId, publicKey: binding.initialPublicKey });
-  for (const raw of signed) {
-    signal?.throwIfAborted();
-    const record = await readRecord(raw);
-    const previous = records.at(-1);
-    if (record.generation !== records.length) throw new Error("missing or unordered authority generation");
-    if (record.anchorId !== binding.anchorId || record.entityId !== binding.entityId) throw new UnknownAuthority("authority identity mismatch");
-    if (!previous) {
-      const initial = record.keys.get(binding.initialKeyId);
-      if (record.signer !== binding.initialKeyId || record.algorithm !== binding.initialAlgorithm ||
-        record.epochId !== binding.initialEpochId || record.floor !== binding.initialStatementFloor ||
-        record.issuedAt !== binding.initialEpochStart || record.prev !== null || "transfer" in raw.payload ||
-        record.keys.size !== 1 || !currentAt(initial, record.issuedAt) || initial.publicKey !== binding.initialPublicKey ||
-        initial.validFrom !== record.issuedAt) {
-        throw new UnknownAuthority("Record 0 does not match trust binding");
+  let stop: Error | undefined;
+  try {
+    if (binding.initialAlgorithm !== "ed25519") throw new UnknownAuthority("unsupported binding algorithm");
+    await verifyKey({ algorithm: binding.initialAlgorithm, keyId: binding.initialKeyId, publicKey: binding.initialPublicKey });
+    for (const raw of signed) {
+      signal?.throwIfAborted();
+      const record = await readRecord(raw);
+      const previous = records.at(-1);
+      if (record.generation !== records.length) throw new Error("missing or unordered authority generation");
+      if (record.anchorId !== binding.anchorId || record.entityId !== binding.entityId) throw new UnknownAuthority("authority identity mismatch");
+      if (!previous) {
+        const initial = record.keys.get(binding.initialKeyId);
+        if (record.signer !== binding.initialKeyId || record.algorithm !== binding.initialAlgorithm ||
+          record.epochId !== binding.initialEpochId || record.floor !== binding.initialStatementFloor ||
+          record.issuedAt !== binding.initialEpochStart || record.prev !== null || "transfer" in raw.payload ||
+          record.keys.size !== 1 || !currentAt(initial, record.issuedAt) || initial.publicKey !== binding.initialPublicKey ||
+          initial.validFrom !== record.issuedAt) {
+          throw new UnknownAuthority("Record 0 does not match trust binding");
+        }
+        if (!await verifySignature(raw, binding.initialPublicKey)) throw new Error("unverified initial Record");
+      } else {
+        if (record.prev !== hashes.at(-1) || record.issuedAt < previous.issuedAt) throw new Error("authority chain break");
+        const signer = previous.keys.get(record.signer);
+        if (!currentAt(signer, record.issuedAt) || signer.algorithm !== record.algorithm) {
+          throw new UnknownAuthority("Record signer not authorized by parent");
+        }
+        if (!await verifySignature(raw, signer.publicKey)) throw new Error("unverified authority signature");
+        const transfer = record.epochId !== previous.epochId;
+        if (transfer) {
+          if (record.floor !== 0 || epochs.has(record.epochId)) throw new Error("invalid epoch transition");
+          await checkTransfer(previous, record, signer);
+        } else if ("transfer" in raw.payload || record.floor !== previous.floor) throw new Error("unexpected transfer or floor change");
+        checkTransition(previous, record, transfer);
       }
-      if (!await verifySignature(raw, binding.initialPublicKey)) throw new Error("unverified initial Record");
-    } else {
-      if (record.prev !== hashes.at(-1) || record.issuedAt < previous.issuedAt) throw new Error("authority chain break");
-      const signer = previous.keys.get(record.signer);
-      if (!currentAt(signer, record.issuedAt) || signer.algorithm !== record.algorithm) {
-        throw new UnknownAuthority("Record signer not authorized by parent");
-      }
-      if (!await verifySignature(raw, signer.publicKey)) throw new Error("unverified authority signature");
-      const transfer = record.epochId !== previous.epochId;
-      if (transfer) {
-        if (record.floor !== 0 || epochs.has(record.epochId)) throw new Error("invalid epoch transition");
-        await checkTransfer(previous, record, signer);
-      } else if ("transfer" in raw.payload || record.floor !== previous.floor) throw new Error("unexpected transfer or floor change");
-      checkTransition(previous, record, transfer);
+      hashes.push(await digest(raw.bytes));
+      records.push(record);
+      epochs.add(record.epochId);
     }
-    hashes.push(await digest(raw.bytes));
-    records.push(record);
-    epochs.add(record.epochId);
+  } catch (error) {
+    stop = error instanceof Error ? error : new Error("authority walk failed");
   }
   const pin = binding.minimumRecord;
-  if (hashes[pin.generation] === undefined) throw new Error("trusted checkpoint not reached");
-  if (hashes[pin.generation] !== pin.payloadSha256) throw new AuthorityConflict("trusted checkpoint mismatch");
-  return { records, hashes };
+  const pinnedHash = hashes[pin.generation];
+  const reachedCheckpoint = pinnedHash !== undefined && pinnedHash === pin.payloadSha256;
+  if (pinnedHash === undefined) stop ??= new Error("trusted checkpoint not reached");
+  else if (!reachedCheckpoint) stop = new AuthorityConflict("trusted checkpoint mismatch");
+  return { records, hashes, reachedCheckpoint, stop };
 }

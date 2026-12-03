@@ -184,17 +184,10 @@ export class ResolverL2Verifier {
     try { wire = await this.material(l1Url + "/authority", signal); }
     catch (error) { return transport("authority", error); }
 
-    const chain = await (async () => {
-      try { return await walk(records(wire), binding, signal); }
-      catch (error) { return error instanceof Error ? error : new Error(); }
-    })();
+    const chain = await walk(records(wire), binding, signal);
     if (signal?.aborted) return transport("authority", signal.reason);
-    if (chain instanceof UnsupportedCrypto) return result("UNSUPPORTED_ALGORITHM", 3, "ed25519-unavailable");
-    if (chain instanceof UnknownAuthority) return result("UNKNOWN_AUTHORITY", 5, "untrusted-authority-chain");
-    if (chain instanceof AuthorityConflict) return result("CONFLICT", 5, "policy-checkpoint-conflict");
-    if (chain instanceof Error) return result("UNVERIFIED", 5, "authority-chain-incomplete-or-invalid");
     const snapshot = chain.records.slice().reverse().find(r => r.issuedAt <= t);
-    const checkpointEffective = chain.records[binding.minimumRecord.generation].issuedAt <= t;
+    const checkpointEffective = chain.reachedCheckpoint && chain.records[binding.minimumRecord.generation].issuedAt <= t;
     const freshSnapshot = snapshot && t <= snapshot.expiresAt && t - snapshot.issuedAt <= this.maxAge ? snapshot : undefined;
     const priorHashes = this.authorityHashes.get(anchorId);
     const conflict = priorHashes?.some((hash, i) => i < chain.hashes.length && chain.hashes[i] !== hash);
@@ -210,6 +203,12 @@ export class ResolverL2Verifier {
       return outcome;
     };
 
+    // An invalid suffix cannot verify this statement, but it cannot erase the
+    // authenticated prefix either. Never retain a prefix that misses the policy pin.
+    if (chain.stop instanceof UnsupportedCrypto) return result("UNSUPPORTED_ALGORITHM", 3, "ed25519-unavailable");
+    if (chain.stop instanceof AuthorityConflict) return result("CONFLICT", 5, "policy-checkpoint-conflict");
+    if (chain.stop instanceof UnknownAuthority) return finish(result("UNKNOWN_AUTHORITY", 5, "untrusted-authority-chain"), "authority");
+    if (chain.stop) return finish(result("UNVERIFIED", 5, "authority-chain-incomplete-or-invalid"), "authority");
     if (!chain.records.some(r => r.keys.has(parsed.signer))) {
       return finish(result("UNKNOWN_AUTHORITY", 5, "unknown-statement-signer"), "authority");
     }
