@@ -113,3 +113,33 @@ The baseline supports GET scalar query mapping and POST/PUT/PATCH JSON-object ma
 `XMLParser`, `ResourceFetcher`, `HTTPInvoker`, `NetworkPolicy`, and `ResourceNetworkPolicy` are injectable boundaries for browser adapters and tests. `SemanticRegistry` is the exact-identity definition boundary.
 
 All errors derive from `ARRuntimeError`. `ParseError`, `ValidationError`, `TransportError`, `InterfaceError`, `RepresentationError`, `ContractResolutionError`, and `ContractError` remain separate categories. Unknown Extensions remain Core-valid when they occur in a permitted Slot, but their Runtime support is not guessed.
+
+## Experimental Resolver L2 verification
+
+Import `ResolverL2Verifier` from `@relink/web-runtime` and call `verify(request)` explicitly. This is a separate Resolver **L2 0.1-draft** API; `ARRuntime.load()` is unchanged. It performs anonymous HTTPS requests to the statement and authority endpoints; in `l1-bound` mode it can additionally observe the initial L1 303 without following it. It never fetches AR-XML, Manifest, or device resources, and it never authorizes or invokes capabilities.
+
+### Inputs and trust
+
+- `resolverService`: the HTTPS service base, such as `https://resolver.example/relink`, not the full Anchor URL. `anchorId` is the expected lowercase UUID from your application, not from the response.
+- `trustAnchorBindings`: supply the expected Anchor and Entity ID, the initial algorithm (`ed25519`), the raw 32-byte public key in unpadded Base64URL, its key ID, initial epoch identifier, statement floor and start time. Include `minimumRecord`: an independently trusted Record generation and the lowercase SHA-256 hex digest of its canonical **payload**, not the envelope. The checkpoint must already be effective (`issuedAt <= now()`); a future checkpoint yields `UNVERIFIED` without using an older prefix. Provision the complete binding and a current trusted lower bound from your deployment policy, not from a public Resolver response, TLS, Manifest, or an admin login session. Never reuse the spec's public test keys in deployment.
+- `now`: return trusted Unix seconds; return `undefined` when the clock is not dependable. `maxAuthorityAgeSeconds` is your deployment's finite upper bound on snapshot age. It should reflect the publisher's revocation publication policy. Signed time, not HTTP revalidation, determines freshness.
+- The public verifier expects an `active` statement and an absolute HTTPS `descriptionLocation` without credentials. WebCrypto Ed25519 support is required; an unsupported browser returns `UNSUPPORTED_ALGORITHM`.
+- `resourceNetworkPolicy` optionally accepts the same policy interface as `ARRuntime`. Pass the application's policy to both if they share one. L2 responses require HTTP 200; redirects are rejected without following them. Cross-origin public endpoints must allow CORS. No credentials are sent.
+- The verifier stores accepted Record digests and the highest statement generation/digest per Anchor and epoch **in memory**, and serializes evaluations for each Anchor. At the end of a non-aborted evaluation, contiguous verified authority records consistent with the prior state and an effective policy checkpoint advance the authority history even if the statement fails. When a well-formed authority response contains an invalid Record, retain only the verified prefix before the failure; the response cannot verify the statement. Incomplete or ambiguous JSON framing does not update state. The effective snapshot must still be fresh to verify a statement; retaining an expired Record in the chain does not make it fresh. Only `VERIFIED` statements advance the statement maximum. Rejected authority material never advances either checkpoint. Reuse one verifier instance. After a reload or state loss, re-establish the binding and current checkpoint via the trusted policy channel before verifying again; restarting with the old checkpoint loses protection above that point. Recovery from compromise of the initial key requires re-bootstrap, not merely a re-fetch. A verdict is point-in-time, not a guarantee about later revocations.
+
+### Reading the result
+
+| Verdict | Meaning |
+| --- | --- |
+| `VERIFIED` | The signed location passed the requested checks at `evaluatedAt` (Unix seconds). It is not permission to fetch or invoke it. |
+| `UNVERIFIED` | No conclusion: missing trust, clock, fresh authority or observable L1; or a transport failure. |
+| `INVALID` / `ANCHOR_MISMATCH` | Invalid signed material, or it refers to a different Anchor. |
+| `UNKNOWN_AUTHORITY` / `UNSUPPORTED_ALGORITHM` | Signer or identity is not trusted, or the signing algorithm is unavailable. |
+| `EXPIRED` / `REVOKED` / `STALE` | Outside the statement window, signer revoked/compromised, or rollback/epoch mismatch. |
+| `CONFLICT` / `MISMATCH` | Conflicting evidence, or the observed L1 Location differs from the signed Location. |
+
+Results include `verificationMode`. For a protocol failure, inspect `phase` (the draft's §15.2 order) and `reason`. For an HTTP or other fetch failure, inspect `transport.endpoint`, `transport.reason`, and `transport.status` if present (e.g. `501` means the endpoint does not implement the requested operation). Some browser failures (such as blocked CORS and DNS errors) cannot be distinguished. `AbortSignal` cancels verification; it does not choose L1 instead.
+
+`statement-only` does not confirm where L1 points. For `l1-bound`, the verifier compares the original Resolver 303 `Location` field to the signed string without URL normalization. Standard browser manual Fetch generally exposes only an opaque redirect, even with a CORS-exposed `Location`. That is `UNVERIFIED`, not a downgrade. A trusted application integration that can observe the original 303 for the exact L1 request may explicitly provide `l1Observation: { requestUrl, status: 303, location }` for that evaluation. Do not construct it from the signed URL, a final response URL, or redirect metadata that has lost the original field value.
+
+See the [Resolver L2 0.1 draft](https://github.com/ranmaru50/relink-resolver/blob/26b05a9162f72f99c585b4e67050098d4ba3bf5e/docs/specs/resolver-l2-0.1-draft.md) and the [library guide](library-guide.md#verify-a-signed-resolver-announcement).

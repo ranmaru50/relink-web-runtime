@@ -175,3 +175,34 @@ try {
 - このパッケージはexperimentalであり、`1.0.0` 未満のversionでは後方互換性を保証しません。
 
 完全なAPI契約は [Public API Reference](api.ja.md) を、規範的なformat規則は [AR-XML Core 0.1 Draft 5](specs/arxml-core-0.1-draft5-ja.md) を参照してください。
+
+## 署名付きの案内を検証する
+
+AR-XML を開くだけなら、従来どおり `ARRuntime.load()` を使います。L2 を使うのは「この Anchor について、発行権限のある相手が出した案内か」を確かめたいときです。導入先の管理者から信頼情報・現行の権限レコードのチェックポイント・信頼できる時刻・鮮度の上限を受け取ってください。繰り返し確認するときは同じ検証器を使います。
+
+```ts
+import { ResolverL2Verifier } from "@relink/web-runtime";
+
+const verifier = new ResolverL2Verifier({
+  trustAnchorBindings: [deployment.trustAnchorBinding],
+  now: () => deployment.trustedUnixTimeSeconds(),
+  maxAuthorityAgeSeconds: deployment.maxAuthorityAgeSeconds,
+  resourceNetworkPolicy: deployment.resourceNetworkPolicy,
+});
+
+const result = await verifier.verify({
+  resolverService: "https://resolver.example/relink",
+  anchorId: deployment.anchorId,
+  verificationMode: "statement-only",
+});
+
+if (result.verdict === "VERIFIED") {
+  displayVerifiedAnnouncement(result.descriptionLocation, result.evaluatedAt);
+} else {
+  displayVerificationResult(result);
+}
+```
+
+`deployment` と2つの表示関数はアプリ側で用意します。この例で `VERIFIED` が返るのは、署名付きの案内を確認できたという意味です。L1 の転送先や、文書が表示できるかまでは確認していません。転送先との一致が必須なら `l1-bound` を選び、`VERIFIED` 以外ではそこで止めてください。通常のブラウザで元の 303 が読めないと `UNVERIFIED` になります。導入先から信頼できる元の 303 観測を受け取れる場合だけ、明示的に渡してください。最終 URL で代用したり、自動で別モードに切り替えたりしないでください。文書を開く場合は、通常のネットワーク方針と認可に従い、別途読み込みます。
+
+設定と判定の詳細は [L2 API リファレンス](api.ja.md#実験機能resolver-l2-の検証) を参照してください。Resolver L2 0.1-draft 用の実験機能です。

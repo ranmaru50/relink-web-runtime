@@ -46,6 +46,11 @@ jobs:
       - name: Build distribution
         run: pnpm build
 
+      - name: Verify Resolver L2 in Chrome
+        env:
+          CHROMIUM_BIN: google-chrome
+        run: pnpm verify:l2-browser
+
       - name: Verify external consumer
         run: pnpm verify:external
 

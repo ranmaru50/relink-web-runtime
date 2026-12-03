@@ -65,3 +65,9 @@ export type {
   SupportState,
 } from "./domain/model";
 export type { HTTPInvoker, HTTPResponse, ResourceFetcher, ResourceFetchOptions, ResourceFetchResult, XMLParser } from "./ports/runtime";
+
+export { ResolverL2Verifier } from "./runtime/ResolverL2Verifier";
+export type {
+  ResolverL2L1Observation, ResolverL2Mode, ResolverL2Phase, ResolverL2Request, ResolverL2Result,
+  ResolverL2TransportFailure, ResolverL2TrustAnchorBinding, ResolverL2Verdict, ResolverL2VerifierOptions,
+} from "./runtime/ResolverL2Verifier";

@@ -9,7 +9,7 @@ const publicPackageFiles = [
   "dist/types/application/parsing.d.ts", "dist/types/domain/errors.d.ts",
   "dist/types/domain/model.d.ts", "dist/types/ports/extension.d.ts",
   "dist/types/ports/runtime.d.ts", "dist/types/ports/semantic.d.ts",
-  "dist/types/runtime/ARRuntime.d.ts", "LICENSE", "package.json",
+  "dist/types/runtime/ARRuntime.d.ts", "dist/types/runtime/ResolverL2Verifier.d.ts", "LICENSE", "package.json",
   "README.md", "README.ja.md", "docs/api.md", "docs/api.ja.md",
   "docs/library-guide.md", "docs/library-guide.ja.md",
   "docs/build-release.md", "docs/build-release.ja.md",
