@@ -175,3 +175,34 @@ The default browser HTTP adapter supports scalar GET query Inputs and JSON-objec
 - The package is experimental and versions below `1.0.0` do not guarantee backward compatibility.
 
 For the complete API contract, see [Public API Reference](api.md). For the normative format rules, see [AR-XML Core 0.1 Draft 5](specs/arxml-core-0.1-draft5.md).
+
+## Verify a signed Resolver announcement
+
+If you just want to open an AR-XML document, keep using `ARRuntime.load()`; you do not need L2. Use L2 when you need to check who was authorized to publish an announcement for a particular Anchor. Before you start, obtain the binding and current Record checkpoint, trusted clock and freshness limit from your deployment administrator. Keep one verifier instance as you make repeated checks.
+
+```ts
+import { ResolverL2Verifier } from "@relink/web-runtime";
+
+const verifier = new ResolverL2Verifier({
+  trustAnchorBindings: [deployment.trustAnchorBinding],
+  now: () => deployment.trustedUnixTimeSeconds(),
+  maxAuthorityAgeSeconds: deployment.maxAuthorityAgeSeconds,
+  resourceNetworkPolicy: deployment.resourceNetworkPolicy,
+});
+
+const result = await verifier.verify({
+  resolverService: "https://resolver.example/relink",
+  anchorId: deployment.anchorId,
+  verificationMode: "statement-only",
+});
+
+if (result.verdict === "VERIFIED") {
+  displayVerifiedAnnouncement(result.descriptionLocation, result.evaluatedAt);
+} else {
+  displayVerificationResult(result);
+}
+```
+
+`deployment` and the two display functions are supplied by your application, not the library. A successful result in this example means the signed announcement was verified, not that the browser saw the Resolver's L1 redirect or can show the document. If your application requires the redirect to match, choose `l1-bound` and stop on any non-`VERIFIED` result. In a regular browser, an unreadable 303 yields `UNVERIFIED`; only use trusted, explicit original-303 evidence if your deployment provides it. Never substitute the final URL or switch modes automatically. If the user then chooses to load a document, do so separately with the usual network policy and authorization.
+
+See the [L2 API reference](api.md#experimental-resolver-l2-verification) for input and result details. This is experimental Resolver L2 0.1-draft support.

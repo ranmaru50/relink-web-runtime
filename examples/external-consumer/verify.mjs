@@ -6,6 +6,7 @@ import * as runtime from "@relink/web-runtime";
 assert.equal(typeof new runtime.ARRuntime().load, "function");
 assert.equal(typeof runtime.InMemorySemanticRegistry, "function");
 assert.equal(typeof runtime.evaluateProfileDocument, "function");
+assert.equal(typeof runtime.ResolverL2Verifier, "function");
 assert.equal(runtime.BrowserXMLParser, undefined);
 
 // exportsでSourceや内部生成Fileへのsubpath importを拒否する契約です。

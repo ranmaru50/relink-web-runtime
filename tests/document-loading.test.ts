@@ -49,9 +49,10 @@ describe("Resolver Core 0.1 L1 document loading", () => {
 
   it("RT-002: Resolver 303 handoff converges at the final representation", async () => {
     const finalUrl = "https://entity.example/descriptions/current.xml";
-    const { runtime } = runtimeWith(resourceResult(finalUrl, 200, ["https://resolver.example/relink/entity"]));
+    const { runtime, fetchResource } = runtimeWith(resourceResult(finalUrl, 200, ["https://resolver.example/relink/entity"]));
 
     await expect(runtime.load("https://resolver.example/relink/entity")).resolves.toMatchObject({ url: finalUrl });
+    expect(fetchResource.mock.calls.map(([url]) => url)).toEqual(["https://resolver.example/relink/entity"]);
   });
 
   it("RT-003 / RT-004: pre- and post-Resolver HTTPS redirects succeed", async () => {
