@@ -39,7 +39,7 @@ pnpm verify:external
 pnpm verify:artifacts
 ```
 
-CI requires all these checks. `verify:external` runs `npm pack`, checks the exact public file set and metadata, installs the tarball into an independent temporary consumer, and verifies ESM imports, rejection of private subpath imports, TypeScript declarations, and a Vite production build. Expected contents include the ESM, public declarations, LICENSE, package metadata, both READMEs, English/Japanese API and library/build guides, and both 0.1.0 and 0.2.0 release notes. Source, demo files, and private declarations must not be packaged.
+CI requires all these checks. `verify:external` runs `npm pack`, checks the exact public file set and metadata, installs the tarball into an independent temporary consumer, and verifies ESM imports, rejection of private subpath imports, TypeScript declarations, and a Vite production build. Expected contents include the ESM, public declarations, LICENSE, package metadata, both READMEs, English/Japanese API and library/build guides, and English/Japanese release notes for 0.1.0, 0.2.0, and 0.3.0. Source, demo files, and private declarations must not be packaged.
 
 `verify:artifacts` builds the library twice from clean output directories and compares SHA-256 digests and file sets for the ESM and all declarations. It fails on any difference and writes `dist/relink-web-runtime.js.sha256`. This checks repeatability under the same Node.js, OS, and locked build dependencies; it does not promise identical bytes across different toolchains. Because generated output is not committed, CI always builds it and checks the packaged consumer boundary instead of comparing against a Git copy.
 

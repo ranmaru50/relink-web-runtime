@@ -39,7 +39,7 @@ pnpm verify:external
 pnpm verify:artifacts
 ```
 
-CI はこれらすべてを必須とします。`verify:external` は `npm pack` を実行し、公開 File 集合と metadata の完全一致を検証したうえで、tarball を独立した一時 consumer に install します。そこで ESM import、非公開 subpath import の拒否、TypeScript Declaration、Vite production build を検証します。期待する内容は ESM、公開 Declaration、LICENSE、Package metadata、両言語 README、英日 API と Library/Build Guide、0.1.0 と 0.2.0 の両言語 release notes です。Source、demo File、非公開 Declaration を包装しません。
+CI はこれらすべてを必須とします。`verify:external` は `npm pack` を実行し、公開 File 集合と metadata の完全一致を検証したうえで、tarball を独立した一時 consumer に install します。そこで ESM import、非公開 subpath import の拒否、TypeScript Declaration、Vite production build を検証します。期待する内容は ESM、公開 Declaration、LICENSE、Package metadata、両言語 README、英日 API と Library/Build Guide、0.1.0、0.2.0、0.3.0 の両言語 release notes です。Source、demo File、非公開 Declaration を包装しません。
 
 `verify:artifacts` は生成先を空にして Library を2回ビルドし、ESM と全 Declaration の SHA-256 digest と File 集合を比較します。差異があれば失敗し、成功時に `dist/relink-web-runtime.js.sha256` を作成します。同じ Node.js、OS、lock 済み build 依存のもとでの再現性を確認するもので、異なる toolchain 間の byte 一致を保証しません。生成物はコミットしないため、CI は Git 内のコピーとの比較ではなく、毎回 build して包装済み consumer の境界を検証します。
 

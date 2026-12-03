@@ -23,6 +23,7 @@ const publicFiles = [
   "docs/build-release.md", "docs/build-release.ja.md",
   "docs/releases/0.1.0.md", "docs/releases/0.1.0.ja.md",
   "docs/releases/0.2.0.md", "docs/releases/0.2.0.ja.md",
+  "docs/releases/0.3.0.md", "docs/releases/0.3.0.ja.md",
 ].map((path) => ({ path, size: 1 }));
 
 const manifest = {
@@ -58,6 +59,8 @@ test("ESMと型をPackage rootだけから公開し、SourceとVersionを一致�
 
 test("Release tagはPackage Versionと一致するv形式だけを受理する", () => {
   assert.doesNotThrow(() => assertReleaseTag("v0.2.0", "0.2.0"));
+  assert.doesNotThrow(() => assertReleaseTag("v0.3.0", "0.3.0"));
+  assert.throws(() => assertReleaseTag("v0.2.0", "0.3.0"));
   for (const tag of ["main", "ver.0.2.0", "v0.1.0", "v0.2.0-extra"]) {
     assert.throws(() => assertReleaseTag(tag, "0.2.0"));
   }
