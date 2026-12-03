@@ -113,7 +113,7 @@ function checkTransition(previous: RecordData, next: RecordData, transfer: boole
     } else if (k.status === "retired") {
       if (k.validUntil !== Math.min(old.validUntil, next.issuedAt)) throw new Error("invalid retirement window");
     } else if (k.status === "revoked" || k.status === "compromised") {
-      if (k.revokedFrom !== next.generation || k.validUntil > old.validUntil) throw new Error("invalid revocation transition");
+      if (k.revokedFrom !== next.generation || k.validUntil !== old.validUntil) throw new Error("invalid revocation transition");
     } else if (k.validUntil !== old.validUntil && newKeys.length === 0) {
       throw new Error("key window changed without rotation");
     }
@@ -151,8 +151,8 @@ export async function walk(signed: SignedPayload[], binding: ResolverL2TrustAnch
       if (record.signer !== binding.initialKeyId || record.algorithm !== binding.initialAlgorithm ||
         record.epochId !== binding.initialEpochId || record.floor !== binding.initialStatementFloor ||
         record.issuedAt !== binding.initialEpochStart || record.prev !== null || "transfer" in raw.payload ||
-        !currentAt(initial, record.issuedAt) || initial.publicKey !== binding.initialPublicKey ||
-        [...record.keys.values()].some(k => k.revokedFrom !== undefined)) {
+        record.keys.size !== 1 || !currentAt(initial, record.issuedAt) || initial.publicKey !== binding.initialPublicKey ||
+        initial.validFrom !== record.issuedAt) {
         throw new UnknownAuthority("Record 0 does not match trust binding");
       }
       if (!await verifySignature(raw, binding.initialPublicKey)) throw new Error("unverified initial Record");

@@ -79,7 +79,7 @@ function envelope(node: Node | undefined): SignedPayload {
   const fields = node?.fields;
   const payload = fields?.get("payload");
   const signature = fields?.get("signature")?.value;
-  if (!payload?.fields || fields?.size !== 2 || typeof signature !== "string") throw new Error("invalid envelope");
+  if (!payload?.fields || typeof signature !== "string" || !canonicalBase64Url(signature)) throw new Error("invalid envelope");
   const canonical = jcs(payload.value);
   if (payload.fields.has("signature") || canonical !== payload.raw) throw new Error("noncanonical payload");
   return { payload: object(payload.value), fields: payload.fields, bytes: new TextEncoder().encode(canonical), signature };
@@ -92,6 +92,17 @@ export function records(bytes: Uint8Array): SignedPayload[] {
   return arr.map(envelope);
 }
 export function trail(record: SignedPayload): SignedPayload { return envelope(record.fields.get("transfer")); }
+
+const base64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function canonicalBase64Url(x: string): boolean {
+  if (!/^[A-Za-z0-9_-]+$/.test(x)) return false;
+  const remainder = x.length % 4;
+  if (remainder === 0) return true;
+  const last = base64UrlAlphabet.indexOf(x.charAt(x.length - 1));
+  if (remainder === 2) return (last & 15) === 0;
+  return remainder === 3 && (last & 3) === 0;
+}
 
 export function b64url(x: string, length: number): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(x) || x.length !== Math.ceil(length * 8 / 6)) throw new Error("invalid base64url");

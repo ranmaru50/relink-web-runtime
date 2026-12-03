@@ -18,8 +18,8 @@ let timer;
 const anchorId = "550e8400-e29b-41d4-a716-446655440000";
 const fixture = JSON.parse(await readFile(new URL("../tests/fixtures/resolver-l2-appendix-a5.json", import.meta.url), "utf8"));
 const wire = v => '{"payload":' + v.payload + ',"signature":' + JSON.stringify(v.signature) + '}';
-const statement = wire(fixture.S);
-const signedLocation = JSON.parse(fixture.S.payload).descriptionLocation;
+const statement = wire(fixture.S7);
+const signedLocation = JSON.parse(fixture.S7.payload).descriptionLocation;
 const recordSet = '{"records":[' + [fixture.R0, fixture.R1, fixture.R2, fixture.R3].map(wire).join(",") + ']}';
 const root = JSON.parse(fixture.R0.payload);
 const settings = {

@@ -1,6 +1,6 @@
 import { DefaultResourceNetworkPolicy, type ResourceNetworkPolicy } from "./ARRuntime";
 import { AuthorityConflict, common, digest, keyId, UnknownAuthority, UnsupportedCrypto, verifySignature, walk } from "./l2Authority";
-import { absoluteUri, b64url, field, records, statement, uint, uuid } from "./l2Wire";
+import { absoluteUri, field, records, statement, uint, uuid } from "./l2Wire";
 
 export interface ResolverL2TrustAnchorBinding {
   readonly anchorId: string;
@@ -11,7 +11,7 @@ export interface ResolverL2TrustAnchorBinding {
   readonly initialEpochId: string;
   readonly initialStatementFloor: number;
   readonly initialEpochStart: number;
-  /** A policy-provisioned checkpoint, independently of the Resolver HTTP response. */
+  /** A policy-provisioned checkpoint that must already be effective at evaluation time. */
   readonly minimumRecord: { readonly generation: number; readonly payloadSha256: string };
 }
 export type ResolverL2Mode = "statement-only" | "l1-bound";
@@ -56,10 +56,7 @@ export interface ResolverL2VerifierOptions {
   readonly resourceNetworkPolicy?: ResourceNetworkPolicy;
 }
 
-interface Accepted {
-  recordHashes: string[];
-  maxima: Map<string, { generation: number; hash: string }>;
-}
+type AcceptedStatement = { generation: number; hash: string };
 
 class RequestFailure extends Error {
   constructor(readonly reason: ResolverL2TransportFailure["reason"], readonly status?: number) { super(reason); }
@@ -112,7 +109,8 @@ function bindingValid(binding: ResolverL2TrustAnchorBinding): boolean {
 /** Explicit Resolver L2 0.1-draft verifier. Holds accepted state for the lifetime of this instance. */
 export class ResolverL2Verifier {
   private readonly bindings = new Map<string, ResolverL2TrustAnchorBinding>();
-  private readonly accepted = new Map<string, Accepted>();
+  private readonly authorityHashes = new Map<string, readonly string[]>();
+  private readonly statementMaxima = new Map<string, Map<string, AcceptedStatement>>();
   private readonly pending = new Map<string, Promise<void>>();
   private readonly network: ResourceNetworkPolicy;
   private readonly now: ResolverL2VerifierOptions["now"];
@@ -171,7 +169,6 @@ export class ResolverL2Verifier {
         const target = absoluteUri(location);
         if (!/^https:\/\//i.test(location) || target.protocol !== "https:" || target.username || target.password ||
           p.lifecycleStatus !== "active") return undefined;
-        if (data.algorithm === "ed25519") b64url(signed.signature, 64);
         return { ...data, signer, generation, location, signed };
       } catch { return undefined; }
     })();
@@ -196,60 +193,74 @@ export class ResolverL2Verifier {
     if (chain instanceof UnknownAuthority) return result("UNKNOWN_AUTHORITY", 5, "untrusted-authority-chain");
     if (chain instanceof AuthorityConflict) return result("CONFLICT", 5, "policy-checkpoint-conflict");
     if (chain instanceof Error) return result("UNVERIFIED", 5, "authority-chain-incomplete-or-invalid");
-    if (!chain.records.some(r => r.keys.has(parsed.signer))) return result("UNKNOWN_AUTHORITY", 5, "unknown-statement-signer");
-
     const snapshot = chain.records.slice().reverse().find(r => r.issuedAt <= t);
-    const key = snapshot?.keys.get(parsed.signer);
-    if (!snapshot || !key || snapshot.generation < binding.minimumRecord.generation ||
-      t > snapshot.expiresAt || t - snapshot.issuedAt > this.maxAge) {
-      return result("UNVERIFIED", 6, "no-fresh-effective-authority-snapshot");
-    }
+    const checkpointEffective = chain.records[binding.minimumRecord.generation].issuedAt <= t;
+    const freshSnapshot = snapshot && t <= snapshot.expiresAt && t - snapshot.issuedAt <= this.maxAge ? snapshot : undefined;
+    const priorHashes = this.authorityHashes.get(anchorId);
+    const conflict = priorHashes?.some((hash, i) => i < chain.hashes.length && chain.hashes[i] !== hash);
+    const rollback = priorHashes !== undefined && chain.hashes.length < priorHashes.length;
 
-    const state = this.accepted.get(anchorId);
-    if (state && chain.hashes.length < state.recordHashes.length) return result("STALE", 7, "authority-rollback");
-    if (state && state.recordHashes.some((hash, i) => i < chain.hashes.length && chain.hashes[i] !== hash)) {
-      return result("CONFLICT", 7, "authority-record-equivocation");
+    // Commit independently verified authority evidence when a non-aborted evaluation
+    // completes. A statement failure must not discard a newly learned revocation.
+    const finish = (outcome: ResolverL2Result, endpoint: ResolverL2TransportFailure["endpoint"] = "statement"): ResolverL2Result => {
+      if (signal?.aborted) return transport(endpoint, signal.reason);
+      if (checkpointEffective && !conflict && !rollback) {
+        this.authorityHashes.set(anchorId, chain.hashes);
+      }
+      return outcome;
+    };
+
+    if (!chain.records.some(r => r.keys.has(parsed.signer))) {
+      return finish(result("UNKNOWN_AUTHORITY", 5, "unknown-statement-signer"), "authority");
     }
+    if (!checkpointEffective) return result("UNVERIFIED", 6, "policy-checkpoint-not-effective");
+    const key = freshSnapshot?.keys.get(parsed.signer);
+    if (!freshSnapshot || !key) {
+      return finish(result("UNVERIFIED", 6, "no-fresh-effective-authority-snapshot"), "authority");
+    }
+    if (conflict) return result("CONFLICT", 7, "authority-record-equivocation");
+    if (rollback) return result("STALE", 7, "authority-rollback");
     try {
-      if (!await verifySignature(parsed.signed, key.publicKey)) return result("INVALID", 8, "statement-signature");
+      if (!await verifySignature(parsed.signed, key.publicKey)) return finish(result("INVALID", 8, "statement-signature"));
     } catch (error) {
       if (error instanceof UnsupportedCrypto) return result("UNSUPPORTED_ALGORITHM", 3, "ed25519-unavailable");
-      return result("INVALID", 8, "statement-signature");
+      return finish(result("INVALID", 8, "statement-signature"));
     }
 
-    if (parsed.epochId === snapshot.epochId) {
+    if (parsed.epochId === freshSnapshot.epochId) {
       const cutoff = key.revokedFrom === undefined ? Infinity : chain.records[key.revokedFrom].issuedAt;
       if (key.status === "compromised" || key.status === "revoked" && parsed.issuedAt >= cutoff) {
-        return result("REVOKED", 9, "signer-revoked-or-compromised");
+        return finish(result("REVOKED", 9, "signer-revoked-or-compromised"));
       }
-      if (snapshot.keys.get(binding.initialKeyId)?.status === "compromised") return result("UNVERIFIED", 9, "policy-rebootstrap-required");
+      if (freshSnapshot.keys.get(binding.initialKeyId)?.status === "compromised") return finish(result("UNVERIFIED", 9, "policy-rebootstrap-required"));
       if (key.status === "retired" || parsed.issuedAt < key.validFrom || parsed.issuedAt > key.validUntil) {
-        return result("UNVERIFIED", 9, "signer-outside-current-window");
+        return finish(result("UNVERIFIED", 9, "signer-outside-current-window"));
       }
-      if (parsed.entityId !== binding.entityId) return result("UNKNOWN_AUTHORITY", 9, "entity-identity-mismatch");
+      if (parsed.entityId !== binding.entityId) return finish(result("UNKNOWN_AUTHORITY", 9, "entity-identity-mismatch"));
     }
-    if (t < parsed.issuedAt || t > parsed.expiresAt) return result("EXPIRED", 10, "outside-statement-window");
-    if (snapshot.epochId !== parsed.epochId) return result("STALE", 10, "statement-epoch-mismatch");
-    const max = state?.maxima.get(parsed.epochId);
-    if (parsed.generation < snapshot.floor || max && parsed.generation < max.generation) {
-      return result("STALE", 10, "statement-rollback");
+    if (t < parsed.issuedAt || t > parsed.expiresAt) return finish(result("EXPIRED", 10, "outside-statement-window"));
+    if (freshSnapshot.epochId !== parsed.epochId) return finish(result("STALE", 10, "statement-epoch-mismatch"));
+    const maxima = this.statementMaxima.get(anchorId);
+    const max = maxima?.get(parsed.epochId);
+    if (parsed.generation <= freshSnapshot.floor || max && parsed.generation < max.generation) {
+      return finish(result("STALE", 10, "statement-rollback"));
     }
     const hash = await digest(parsed.signed.bytes);
     if (max && parsed.generation === max.generation && hash !== max.hash) {
-      return result("CONFLICT", 10, "statement-equivocation");
+      return finish(result("CONFLICT", 10, "statement-equivocation"));
     }
 
     if (verificationMode === "l1-bound") {
       const location = await this.observe(l1Url, request);
       if (signal?.aborted) return transport("l1", signal.reason);
-      if (location === undefined) return result("UNVERIFIED", 11, "l1-location-unobservable");
-      if (location !== parsed.location) return result("MISMATCH", 11, "l1-location-differs");
+      if (location === undefined) return finish(result("UNVERIFIED", 11, "l1-location-unobservable"), "l1");
+      if (location !== parsed.location) return finish(result("MISMATCH", 11, "l1-location-differs"), "l1");
     }
     if (signal?.aborted) return transport("statement", signal.reason);
-    const maxima = new Map(state?.maxima);
-    maxima.set(parsed.epochId, { generation: parsed.generation, hash });
-    this.accepted.set(anchorId, { recordHashes: chain.hashes, maxima });
-    return { verdict: "VERIFIED", verificationMode, evaluatedAt: t, descriptionLocation: parsed.location };
+    const nextMaxima = maxima ?? new Map<string, AcceptedStatement>();
+    nextMaxima.set(parsed.epochId, { generation: parsed.generation, hash });
+    this.statementMaxima.set(anchorId, nextMaxima);
+    return finish({ verdict: "VERIFIED", verificationMode, evaluatedAt: t, descriptionLocation: parsed.location });
   }
 
   private async get(url: string, signal?: AbortSignal): Promise<Response> {
