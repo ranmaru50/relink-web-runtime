@@ -15,6 +15,7 @@ const publicPackageFiles = [
   "docs/build-release.md", "docs/build-release.ja.md",
   "docs/releases/0.1.0.md", "docs/releases/0.1.0.ja.md",
   "docs/releases/0.2.0.md", "docs/releases/0.2.0.ja.md",
+  "docs/releases/0.3.0.md", "docs/releases/0.3.0.ja.md",
 ];
 
 /** @param {readonly { path: string, size: number }[]} files npm packのファイル一覧。 */
